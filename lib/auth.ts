@@ -1,0 +1,60 @@
+import { SignJWT, jwtVerify } from 'jose'
+import { cookies } from 'next/headers'
+import { NextRequest, NextResponse } from 'next/server'
+import { compare, hash } from 'bcryptjs'
+
+const secretKey = process.env.SESSION_SECRET || 'secret-key-change-me'
+const key = new TextEncoder().encode(secretKey)
+
+export async function hashPassword(password: string) {
+    return await hash(password, 10)
+}
+
+export async function verifyPassword(password: string, hashedPassword: string) {
+    return await compare(password, hashedPassword)
+}
+
+export async function encrypt(payload: any) {
+    return await new SignJWT(payload)
+        .setProtectedHeader({ alg: 'HS256' })
+        .setIssuedAt()
+        .setExpirationTime('24h')
+        .sign(key)
+}
+
+export async function decrypt(input: string): Promise<any> {
+    const { payload } = await jwtVerify(input, key, {
+        algorithms: ['HS256'],
+    })
+    return payload
+}
+
+export async function getSession() {
+    const session = (await cookies()).get('session')?.value
+    if (!session) return null
+    try {
+        return await decrypt(session)
+    } catch (error) {
+        return null
+    }
+}
+
+export async function updateSession(request: NextRequest) {
+    const session = request.cookies.get('session')?.value
+    if (!session) return
+
+    try {
+        const parsed = await decrypt(session)
+        parsed.expires = new Date(Date.now() + 24 * 60 * 60 * 1000)
+        const res = NextResponse.next()
+        res.cookies.set({
+            name: 'session',
+            value: await encrypt(parsed),
+            httpOnly: true,
+            expires: parsed.expires,
+        })
+        return res
+    } catch (error) {
+        return
+    }
+}
